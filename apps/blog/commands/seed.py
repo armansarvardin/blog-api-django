@@ -1,15 +1,17 @@
 import random
 import time
+from datetime import datetime, timedelta
 from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
-from django.core.management.base import BaseCommand, CommandParser, CommandError
+from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import transaction
+from django.utils import timezone
 from django.utils.text import slugify
 from faker.proxy import Faker
 
-from apps.blog.models import Comment, Post, Tag, Category
+from apps.blog.models import Category, Comment, Post, Tag
 
 User = get_user_model()
 
@@ -18,6 +20,11 @@ DEFAULT_POSTS = 100
 DEFAULT_COMMENTS = 500
 
 SEED_PASSWORD = "password123"
+
+POSTS_PERIOD_DAYS = 365
+EDITED_POSTS_SHARE = 0.3
+EDIT_MIN_DAYS = 1
+EDIT_MAX_DAYS = 30
 
 CATEGORY_NAMES: list[str] = [
     "Python",
@@ -115,7 +122,9 @@ class Command(BaseCommand):
                 categories=all_categories,
                 tags=all_tags,
             )
-            published_posts = list(Post.objects.filter(status="published"))
+            published_posts = [
+                post for post in created_posts if post.status == Post.Status.PUBLISHED
+            ] or list(Post.objects.filter(status=Post.Status.PUBLISHED))
             if comments_count > 0 and not published_posts and created_posts:
                 post = created_posts[0]
                 post.status = Post.Status.PUBLISHED
@@ -245,7 +254,7 @@ class Command(BaseCommand):
                 slug = f"{base_slug}-{suffix}"
                 suffix += 1
             used_slugs.add(slug)
-            status = "published" if random.random() < 0.7 else "draft"
+            status = Post.Status.PUBLISHED if random.random() < 0.7 else Post.Status.DRAFT
 
             category = (
                 None
@@ -266,6 +275,7 @@ class Command(BaseCommand):
                 )
             )
         created_posts = Post.objects.bulk_create(posts_to_create)
+        self._set_post_dates(created_posts)
 
         if tags:
             max_tags = min(5, len(tags))
@@ -292,4 +302,26 @@ class Command(BaseCommand):
             )
             for _ in range(count)
         ]
-        return Comment.objects.bulk_create(comments_to_create)
+        created_comments = Comment.objects.bulk_create(comments_to_create)
+        self._set_comment_dates(created_comments)
+        return created_comments
+
+    def _set_post_dates(self, posts: list[Post]) -> None:
+        now = timezone.now()
+        for post in posts:
+            post.created_at = self._random_moment(now - timedelta(days=POSTS_PERIOD_DAYS), now)
+            post.updated_at = post.created_at
+            if random.random() < EDITED_POSTS_SHARE:
+                edit_delay = timedelta(days=random.randint(EDIT_MIN_DAYS, EDIT_MAX_DAYS))
+                post.updated_at = min(post.created_at + edit_delay, now)
+        Post.objects.bulk_update(posts, ["created_at", "updated_at"])
+
+    def _set_comment_dates(self, comments: list[Comment]) -> None:
+        now = timezone.now()
+        for comment in comments:
+            comment.created_at = self._random_moment(comment.post.created_at, now)
+        Comment.objects.bulk_update(comments, ["created_at"])
+
+    @staticmethod
+    def _random_moment(start: datetime, end: datetime) -> datetime:
+        return start + (end - start) * random.random()
