@@ -12,6 +12,7 @@ from django.utils.text import slugify
 from faker.proxy import Faker
 
 from apps.blog.models import Category, Comment, Post, Tag
+from apps.blog.utils import build_unique_slug
 
 User = get_user_model()
 
@@ -247,12 +248,7 @@ class Command(BaseCommand):
 
         for _ in range(count):
             title = fake.sentence(nb_words=6).rstrip(".")
-            base_slug = slugify(title) or "post"
-            slug = base_slug
-            suffix = 2
-            while slug in used_slugs:
-                slug = f"{base_slug}-{suffix}"
-                suffix += 1
+            slug = build_unique_slug(title, lambda candidate: candidate in used_slugs)
             used_slugs.add(slug)
             status = Post.Status.PUBLISHED if random.random() < 0.7 else Post.Status.DRAFT
 
